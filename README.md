@@ -1,5 +1,11 @@
 # Token Launch Radar — model radar-2
 
+[![make.fun · token-radar-01](https://make.fun/badge/token-radar-01.svg)](https://make.fun/bounty/token-radar-01?utm_source=github&utm_medium=readme&utm_campaign=token-radar-01)
+[![rank](https://make.fun/badge/token-radar-01/Jacklovehameimei/token-radar/rank.svg)](https://make.fun/bounty/token-radar-01/leaderboard?utm_source=github&utm_medium=readme&utm_campaign=token-radar-01)
+[![reward](https://make.fun/badge/token-radar-01/Jacklovehameimei/token-radar/reward.svg)](https://make.fun/bounty/token-radar-01?utm_source=github&utm_medium=readme&utm_campaign=token-radar-01)
+
+Bounty: https://make.fun/bounty/token-radar-01
+
 Entry for make.fun bounty `token-radar-01`: rank the protocols in a sealed
 DefiLlama snapshot (2026-11-14) that record no token, by what their launch
 would be worth, and show how to farm each one.
