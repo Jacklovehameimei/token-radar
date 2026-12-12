@@ -1,0 +1,79 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Token Launch Radar — pre-token protocols ranked by implied value</title>
+<link rel="stylesheet" href="app.css">
+</head>
+<body>
+<header class="top">
+  <div class="wrap">
+    <div class="brand"><span class="mark">◉</span><span class="brand-name">Token Launch Radar</span></div>
+    <div class="top-meta"><span id="asof"></span><span>DefiLlama protocol index</span><span id="modeltag"></span></div>
+  </div>
+</header>
+<main class="wrap">
+  <section class="lede">
+    <h1>Which protocol without a token would be worth the most if it launched one?</h1>
+    <p class="sub">The watchlist is the floor: every protocol with at least $50M of TVL and no token on record. The early radar adds pre-token protocols below that floor. Implied value is a model built from the snapshot alone — it is the entry&rsquo;s own claim, never a promise, and it does not predict whether or when a token is issued.</p>
+    <div class="facts" id="facts"></div>
+  </section>
+
+
+  <section class="controls">
+    <div class="field"><label for="q">Search</label><input id="q" type="search" placeholder="Name, category or chain" aria-label="Search the board"></div>
+    <div class="field"><label for="category">Category</label><select id="category" aria-label="Filter by category"></select></div>
+    <div class="field"><label for="sort">Sort by</label><select id="sort" aria-label="Sort the board">
+      <option value="value">Implied value</option>
+      <option value="tvl">TVL</option>
+      <option value="growth">7-day change</option>
+      <option value="age">Age</option>
+      <option value="name">Name</option>
+    </select></div>
+    <span class="count" id="count"></span>
+  </section>
+
+  <section class="detail" id="detail" hidden></section>
+
+  <section class="board">
+    <h2>Ranked board</h2>
+    <table>
+      <thead><tr>
+        <th data-sort="rank">#</th><th data-sort="name">Protocol</th><th data-sort="category">Category</th>
+        <th data-sort="chains">Chains</th><th data-sort="tvl" class="num">TVL</th><th data-sort="growth" class="num">7-day</th>
+        <th data-sort="age" class="num">Age</th><th data-sort="value" class="num">Implied value</th>
+      </tr></thead>
+      <tbody id="rows"></tbody>
+    </table>
+    <p class="note">Click any row for its detail view and farm plan. “Records no token” means the snapshot carries no token for the protocol — it is not proof that none exists.</p>
+  </section>
+
+<section class="modelbox" id="modelbox">
+    <h2>How implied value is worked out</h2>
+    <p class="formula">implied value = TVL &times; 0.20 &times; growth multiplier &times; maturity multiplier</p>
+    <ul>
+      <li><b>Base multiple 0.20</b> — the median market-cap-to-TVL ratio of the 129 live-token protocols in this same snapshot is 0.205, so a launch is priced at one fifth of TVL before adjustments.</li>
+      <li><b>Growth multiplier</b> — the 7-day TVL change, clamped to &minus;80% … +200%, weighted 0.8: 1 + (change &divide; 100) &times; 0.8. One week&rsquo;s spike (the largest in the file is +4,448%) cannot run away with the ranking.</li>
+      <li><b>Maturity multiplier</b> — 0.55 + (age &divide; 1,460 days) &times; 0.60, so 0.55 … 1.15. A protocol tracked for four years scores full maturity; one with no listing date is scored at 365 days.</li>
+      <li><b>What is left out on purpose</b> — wrapped, staked and bridged products of tokens that already trade, exchange products, and versioned pools. They are not launches. Protocols whose token already trades are shown separately, at the market&rsquo;s own value.</li>
+    </ul>
+  </section>
+
+  <section class="live">
+    <h2>Already trading — shown for contrast, not ranked</h2>
+    <p class="sub">The 24 largest live-token protocols by market cap. Their value is the market&rsquo;s, not the model&rsquo;s, so they never enter the ranked board.</p>
+    <table>
+      <thead><tr><th>Protocol</th><th>Category</th><th class="num">TVL</th><th class="num">Market cap</th><th class="num">7-day</th></tr></thead>
+      <tbody id="live"></tbody>
+    </table>
+  </section>
+
+  <footer class="foot">
+    <p>Snapshot: DefiLlama protocol index, fetched 2026-11-14. Model radar-2. Farm-plan costs and times are estimates. Nothing here is financial advice, and no protocol is promised a token.</p>
+  </footer>
+</main>
+<script src="../data.js"></script>
+<script src="app.js"></script>
+</body>
+</html>
