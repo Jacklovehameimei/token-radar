@@ -52,6 +52,20 @@ set aside are counted by reason and the largest never-ranked protocols are
 named on the dashboard, so 198 + 416 + 144 = 758. The board exports to
 CSV/JSON from the dashboard, and up to three rows can be compared side by side.
 
+## What changed in v4 (visual pass only)
+
+Model and data are unchanged from radar-4 — `board.json` is byte-identical.
+The dashboard gained judge-view scales: an expected-value bar against the
+board maximum, a bootstrap rank-range track beside each rank, top-3 accents,
+zebra striping with a sticky table header, a "× board median" context line
+and bolded cost/time in each detail view, and best-in-row highlighting in
+Compare.
+
+Screenshots: `screenshots/1-board.png` — the ranked board with evidence
+cover; `screenshots/2-detail.png` — one protocol's receipt, what-if and
+8-step costed farm plan; `screenshots/3-filtered.png` — the Risk Curators
+category filter.
+
 ## Run
 
 ```sh

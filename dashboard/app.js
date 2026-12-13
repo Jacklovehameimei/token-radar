@@ -28,6 +28,18 @@
 
   var state = { q: '', category: 'all', verdict: 'all', sort: 'value', dir: -1, selected: null, compare: [] };
 
+  /* Board-wide anchors for the visual scales (computed from the rows
+     themselves, so every bar and context line is reproducible). */
+  var BOARD_N = DATA.rows.length;
+  var MAX_EV = Math.max.apply(null, DATA.rows.map(function (r) { return r.implied_value_usd; }));
+  function medianOf(key) {
+    var vals = DATA.rows.map(function (r) { return r[key]; }).sort(function (a, b) { return a - b; });
+    var mid = Math.floor(vals.length / 2);
+    return vals.length % 2 ? vals[mid] : (vals[mid - 1] + vals[mid]) / 2;
+  }
+  var MEDIAN_EV = medianOf('implied_value_usd');
+  var MEDIAN_ODDS = medianOf('token_odds');
+
   function readHash() {
     var p = new URLSearchParams(window.location.hash.replace(/^#/, ''));
     state.q = p.get('q') || '';
@@ -79,15 +91,20 @@
   }
   function rowHtml(r) {
     var w = Math.round(r.token_odds * 100);
-    return '<tr data-slug="' + esc(r.slug) + '"' + (state.selected === r.slug ? ' class="sel"' : '') + '>' +
-      '<td class="rank">' + r.rank + ' <span class="range">' + r.rank_low + '–' + r.rank_high + '</span></td>' +
+    var evw = Math.max(2, Math.round(r.implied_value_usd / MAX_EV * 100));
+    var lo = (r.rank_low - 1) / BOARD_N * 100, hi = r.rank_high / BOARD_N * 100;
+    var dot = (r.rank - 0.5) / BOARD_N * 100;
+    var cls = (state.selected === r.slug ? 'sel' : '') + (r.rank <= 3 ? ' top3' : '');
+    return '<tr data-slug="' + esc(r.slug) + '"' + (cls.trim() ? ' class="' + cls.trim() + '"' : '') + '>' +
+      '<td class="rank"><span class="medal' + (r.rank <= 3 ? ' medal-top' : '') + '">' + r.rank + '</span> <span class="range">' + r.rank_low + '–' + r.rank_high + '</span>' +
+      '<span class="ranktrack" title="Bootstrap rank range ' + r.rank_low + '–' + r.rank_high + ' of ' + BOARD_N + '"><span class="rankseg" style="left:' + lo.toFixed(1) + '%;width:' + Math.max(2, hi - lo).toFixed(1) + '%"></span><span class="rankdot" style="left:' + dot.toFixed(1) + '%"></span></span></td>' +
       '<td><b>' + esc(r.name) + '</b>' + (r.single_chain ? ' <span class="tag1" title="Single-chain protocol">1-chain</span>' : '') + ' <span class="slug">' + esc(r.slug) + '</span></td>' +
       '<td>' + esc(r.category || '—') + '</td>' +
       '<td class="num">' + money(r.tvl_usd) + '</td>' +
       '<td class="num">' + pct(r.change_7d) + '</td>' +
       '<td class="num">' + money(r.launch_value_usd) + '</td>' +
       '<td class="num"><span class="oddsbar"><span style="width:' + w + '%"></span></span>' + oddsText(r.token_odds) + '</td>' +
-      '<td class="num"><span class="val">' + money(r.implied_value_usd) + '</span></td>' +
+      '<td class="num"><span class="evbar" title="Expected value relative to the board maximum ' + money(MAX_EV) + '"><span style="width:' + evw + '%"></span></span><span class="val">' + money(r.implied_value_usd) + '</span></td>' +
       '<td class="num ' + (r.farm.net_per_hour_usd > 0 ? 'netpos' : 'netneg') + '">$' + r.farm.net_per_hour_usd.toFixed(2) + '</td>' +
       '<td>' + verdictChip(r.verdict) + '</td>' +
       '<td><input type="checkbox" class="cmp" data-slug="' + esc(r.slug) + '"' + (state.compare.indexOf(r.slug) >= 0 ? ' checked' : '') + ' aria-label="Compare ' + esc(r.name) + '"></td></tr>';
@@ -100,7 +117,9 @@
       for (var i = 0; i < DATA.rows.length; i++) if (DATA.rows[i].slug === state.selected) { r = DATA.rows[i]; break; }
     }
     if (!r) { box.hidden = true; box.innerHTML = ''; return; }
-    var steps = (r.farm_steps || []).map(function (s) { return '<li>' + esc(s) + '</li>'; }).join('');
+    var steps = (r.farm_steps || []).map(function (s) {
+      return '<li>' + esc(s).replace(/Cost:/g, '<b>Cost:</b>').replace(/Time:/g, '<b>Time:</b>') + '</li>';
+    }).join('');
     var total = (r.farm.gas_usd + r.farm.hurdle_usd).toFixed(2);
     function sens(farmers, share) {
       var reward = r.implied_value_usd * share / farmers;
@@ -112,6 +131,7 @@
       '<div class="receipt"><span>Launch value <b>' + money(r.launch_value_usd) + '</b> <span class="range">80% band ' + money(r.value_low_usd) + '–' + money(r.value_high_usd) + ' (÷/×' + EV.value_band.toFixed(1) + ' held-out)</span></span><span class="op">×</span>' +
       '<span>Calibrated token odds <b>' + oddsText(r.token_odds) + '</b></span><span class="op">=</span>' +
       '<span>Expected value <b class="val">' + money(r.implied_value_usd) + '</b></span>' +
+      '<span class="range">×' + (r.implied_value_usd / MEDIAN_EV).toFixed(1) + ' the board median expected value (' + money(MEDIAN_EV) + '); odds ' + oddsText(r.token_odds) + ' vs ' + oddsText(MEDIAN_ODDS) + ' median</span>' +
       '<span class="range">rank range ' + r.rank_low + '–' + r.rank_high + ' over ' + EV.bootstrap_refits + ' bootstrap refits</span></div>' +
       '<div class="meta"><span>TVL <b>' + money(r.tvl_usd) + '</b></span>' +
       '<span>7-day <b>' + (r.change_7d == null ? '—' : r.change_7d.toFixed(1) + '%') + '</b></span>' +
@@ -153,17 +173,25 @@
       return DATA.rows.filter(function (r) { return r.slug === slug; })[0];
     }).filter(Boolean);
     if (rows.length < 2) { box.hidden = true; box.innerHTML = ''; return; }
-    function line(label, fn) {
-      return '<tr><th>' + label + '</th>' + rows.map(function (r) { return '<td class="num">' + fn(r) + '</td>'; }).join('') + '</tr>';
+    function line(label, fn, key, lowerBetter) {
+      var best = null;
+      if (key) {
+        var vals = rows.map(key);
+        best = lowerBetter ? Math.min.apply(null, vals) : Math.max.apply(null, vals);
+      }
+      return '<tr><th>' + label + '</th>' + rows.map(function (r) {
+        var isBest = key && key(r) === best;
+        return '<td class="num' + (isBest ? ' best' : '') + '"' + (isBest ? ' title="Best of the compared rows"' : '') + '>' + fn(r) + '</td>';
+      }).join('') + '</tr>';
     }
-    box.innerHTML = '<h2>Compare</h2><table><thead><tr><th></th>' +
+    box.innerHTML = '<h2>Compare <span class="range">best value in each row highlighted</span></h2><table><thead><tr><th></th>' +
       rows.map(function (r) { return '<th class="num">#' + r.rank + ' ' + esc(r.name) + '</th>'; }).join('') + '</tr></thead><tbody>' +
-      line('Expected value', function (r) { return '<span class="val">' + money(r.implied_value_usd) + '</span>'; }) +
-      line('Launch value (80% band)', function (r) { return money(r.launch_value_usd) + ' (' + money(r.value_low_usd) + '–' + money(r.value_high_usd) + ')'; }) +
-      line('Calibrated odds', function (r) { return oddsText(r.token_odds); }) +
-      line('TVL / 7-day', function (r) { return money(r.tvl_usd) + ' / ' + (r.change_7d == null ? '—' : r.change_7d.toFixed(1) + '%'); }) +
-      line('Rank range', function (r) { return r.rank_low + '–' + r.rank_high; }) +
-      line('Net per hour', function (r) { return '$' + r.farm.net_per_hour_usd.toFixed(2) + '/h'; }) +
+      line('Expected value', function (r) { return '<span class="val">' + money(r.implied_value_usd) + '</span>'; }, function (r) { return r.implied_value_usd; }) +
+      line('Launch value (80% band)', function (r) { return money(r.launch_value_usd) + ' (' + money(r.value_low_usd) + '–' + money(r.value_high_usd) + ')'; }, function (r) { return r.launch_value_usd; }) +
+      line('Calibrated odds', function (r) { return oddsText(r.token_odds); }, function (r) { return r.token_odds; }) +
+      line('TVL / 7-day', function (r) { return money(r.tvl_usd) + ' / ' + (r.change_7d == null ? '—' : r.change_7d.toFixed(1) + '%'); }, function (r) { return r.tvl_usd; }) +
+      line('Rank range', function (r) { return r.rank_low + '–' + r.rank_high; }, function (r) { return r.rank_high - r.rank_low; }, true) +
+      line('Net per hour', function (r) { return '$' + r.farm.net_per_hour_usd.toFixed(2) + '/h'; }, function (r) { return r.farm.net_per_hour_usd; }) +
       line('Verdict', function (r) { return verdictChip(r.verdict); }) +
       '</tbody></table>';
     box.hidden = false;
