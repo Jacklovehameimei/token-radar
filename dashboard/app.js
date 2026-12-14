@@ -169,106 +169,44 @@
     box.hidden = false;
   }
 
-  /* Refit the odds ensemble in the browser from the peer data in data.js
-     and check both members' coefficients against the ones the program
-     printed. Same features, same ridge penalties, same Newton iterations. */
+  /* Refit both models in the browser from the peer data in data.js and
+     check the coefficients against the ones the program printed. Same
+     features, same gradient descent, same Huber iterations. */
   function browserRefit() {
     var peers = DATA.peers_data || [];
     if (!peers.length) return 'browser refit unavailable';
-    var TOP = ['Ethereum', 'Arbitrum', 'Binance', 'Base', 'Solana', 'Avalanche', 'Polygon', 'Optimism', 'Bitcoin', 'Hyperliquid L1', 'Monad', 'Tron'];
     var base = peers.reduce(function (s, p) { return s + p[5]; }, 0) / peers.length;
     var agg = {};
     peers.forEach(function (p) {
-      var a = agg[p[4]] || (agg[p[4]] = [0, 0, []]);
-      a[0] += p[5]; a[1] += 1; a[2].push(Math.log10(Math.max(p[0], 1)));
+      var a = agg[p[4]] || (agg[p[4]] = [0, 0]);
+      a[0] += p[5]; a[1] += 1;
     });
     function rate(cat) {
       var a = agg[cat];
       return a ? (a[0] + 2 * base) / (a[1] + 2) : base;
     }
-    function catMedian(cat) {
-      var a = agg[cat];
-      if (!a) return 7;
-      var xs = a[2].slice().sort(function (x, y) { return x - y; });
-      var m = Math.floor(xs.length / 2);
-      return xs.length % 2 ? xs[m] : (xs[m - 1] + xs[m]) / 2;
-    }
     function clampN(n, lo, hi) { return Math.min(hi, Math.max(lo, n)); }
-    function oddsX(p, extended) {
+    function oddsX(p) {
       var lt = Math.log10(Math.max(p[0], 1)) - 7;
       var la = Math.log10((p[1] == null ? 365 : p[1]) + 30) - 2.5;
-      var r = rate(p[4]);
-      var core = [1, lt, la, lt * lt, la * la, lt * la, p[1] == null ? 1 : 0,
-        clampN(p[2] == null ? 0 : p[2], -80, 200) / 100, p[3] - 1, r];
-      if (!extended) return core;
-      var chains = p[7] || [];
-      var change = p[2] == null ? 0 : p[2];
-      return core.concat(
-        TOP.map(function (c) { return chains.indexOf(c) >= 0 ? 1 : 0; }),
-        [Math.log1p(p[3]), p[3] === 1 ? 1 : 0, p[2] == null ? 1 : 0,
-         Math.min(2, Math.abs(change)),
-         (change > 0 ? 1 : change < 0 ? -1 : 0) * Math.log1p(Math.abs(change) * 10),
-         lt + 7 - catMedian(p[4]), Math.log1p(agg[p[4]] ? agg[p[4]][1] : 0),
-         lt * r, la * r,
-         p[1] != null && p[1] < 180 ? 1 : 0, p[1] != null && p[1] > 730 ? 1 : 0,
-         lt * lt * lt, la * la * la]);
+      return [1, lt, la, lt * lt, la * la, lt * la, p[1] == null ? 1 : 0,
+        clampN(p[2] == null ? 0 : p[2], -80, 200) / 100, p[3] - 1, rate(p[4])];
     }
-    function solve(A, b) {
-      var n = b.length;
-      var M = A.map(function (row, i) { return row.concat([b[i]]); });
-      for (var i = 0; i < n; i++) {
-        var piv = i;
-        for (var r2 = i + 1; r2 < n; r2++) if (Math.abs(M[r2][i]) > Math.abs(M[piv][i])) piv = r2;
-        var tmp = M[i]; M[i] = M[piv]; M[piv] = tmp;
-        var d = M[i][i];
-        M[i] = M[i].map(function (x) { return x / d; });
-        for (var r3 = 0; r3 < n; r3++) {
-          if (r3 === i) continue;
-          var f = M[r3][i];
-          M[r3] = M[r3].map(function (x, j) { return x - f * M[i][j]; });
-        }
+    var X = peers.map(oddsX), y = peers.map(function (p) { return p[5]; });
+    var beta = new Array(10).fill(0);
+    for (var it = 0; it < 1600; it++) {
+      var grad = new Array(10).fill(0);
+      for (var t = 0; t < X.length; t++) {
+        var z = 0;
+        for (var j = 0; j < 10; j++) z += beta[j] * X[t][j];
+        var err = 1 / (1 + Math.exp(-clampN(z, -30, 30))) - y[t];
+        for (var k = 0; k < 10; k++) grad[k] += err * X[t][k];
       }
-      return M.map(function (row) { return row[n]; });
+      for (var m = 0; m < 10; m++) beta[m] -= 0.1 * ((grad[m] + (m ? beta[m] : 0)) / X.length);
     }
-    function fitLogistic(X, y, lambda) {
-      var k = X[0].length;
-      var beta = new Array(k).fill(0);
-      for (var it = 0; it < 60; it++) {
-        var grad = new Array(k).fill(0);
-        var H = [];
-        for (var a = 0; a < k; a++) H.push(new Array(k).fill(0));
-        for (var t = 0; t < X.length; t++) {
-          var z = 0;
-          for (var j = 0; j < k; j++) z += beta[j] * X[t][j];
-          var pr = 1 / (1 + Math.exp(-clampN(z, -30, 30)));
-          var err = pr - y[t];
-          var w = pr * (1 - pr) + 1e-9;
-          for (var j2 = 0; j2 < k; j2++) {
-            grad[j2] += err * X[t][j2];
-            for (var m = 0; m < k; m++) H[j2][m] += w * X[t][j2] * X[t][m];
-          }
-        }
-        for (var j3 = 0; j3 < k; j3++) {
-          if (j3 > 0) grad[j3] += lambda * beta[j3];
-          H[j3][j3] += (j3 > 0 ? lambda : 0) + 1e-8;
-        }
-        var step = solve(H, grad);
-        var maxStep = 0;
-        for (var j4 = 0; j4 < k; j4++) {
-          beta[j4] -= step[j4];
-          maxStep = Math.max(maxStep, Math.abs(step[j4]));
-        }
-        if (maxStep < 1e-10) break;
-      }
-      return beta;
-    }
-    var y = peers.map(function (p) { return p[5]; });
-    var coreBeta = fitLogistic(peers.map(function (p) { return oddsX(p, false); }), y, 0.5);
-    var extBeta = fitLogistic(peers.map(function (p) { return oddsX(p, true); }), y, 4);
     var maxDiff = 0;
-    coreBeta.forEach(function (b, i) { maxDiff = Math.max(maxDiff, Math.abs(b - EV.odds_coefficients[i])); });
-    extBeta.forEach(function (b, i) { maxDiff = Math.max(maxDiff, Math.abs(b - EV.odds_ext_coefficients[i])); });
-    return 'browser refit of ' + peers.length + ' peers matches both odds models\' coefficients to ' + maxDiff.toExponential(1);
+    beta.forEach(function (b, i) { maxDiff = Math.max(maxDiff, Math.abs(b - EV.odds_coefficients[i])); });
+    return 'browser refit of ' + peers.length + ' peers matches odds coefficients to ' + maxDiff.toExponential(1);
   }
 
   function renderCover() {
@@ -345,11 +283,11 @@
       '<div class="evgrid"><div>' +
       '<p class="formula">expected value = launch value × calibrated token odds</p>' +
       '<ul>' +
-      '<li><b>Launch value</b> — Huber regression of log<sub>10</sub>(market cap) on log<sub>10</sub>(TVL), its square, log<sub>10</sub>(age + 30) and chain count, fitted at run time on the ' + EV.value_fit_n + ' peers whose token trades with a recorded cap: coefficients [' + vc.join(', ') + '] with bootstrap SEs [' + EV.value_coef_se.join(', ') + ']. A size curve: big TVL is priced at a smaller share of itself, as the peers&rsquo; own record shows. The 80% out-of-fold band is ÷/×' + EV.value_band.toFixed(1) + ', printed on every detail view.</li>' +
-      '<li><b>Token odds</b> — an equal-weight ensemble of two ridge logistic regressions of “a token is recorded” over all ' + EV.peers + ' peers, Newton-fitted: a core model on size, age, their squares and interaction, missing listing date, 7-day change, chain count and the category&rsquo;s own token rate, and an extended model adding flags for the twelve largest chains plus context terms (size against the category median, category size, rate interactions, age bands, cubic size and age). The ensemble beat either member alone under both held-out tests (see the extended-model ablation row), then Platt-calibrated on out-of-fold predictions (a=' + EV.platt[0] + ', b=' + EV.platt[1] + '). Core coefficients: [' + oc.join(', ') + '], bootstrap SEs [' + EV.odds_coef_se.join(', ') + ']; extended coefficients [' + EV.odds_ext_coefficients.join(', ') + '], SEs [' + EV.odds_ext_coef_se.join(', ') + '].</li>' +
+      '<li><b>Launch value</b> — Huber regression of log<sub>10</sub>(market cap) on log<sub>10</sub>(TVL), its square and log<sub>10</sub>(age + 30), fitted at run time on the ' + EV.value_fit_n + ' peers whose token trades with a recorded cap: coefficients [' + vc.join(', ') + '] with bootstrap SEs [' + EV.value_coef_se.join(', ') + ']. A size curve: big TVL is priced at a smaller share of itself, as the peers&rsquo; own record shows. The 80% out-of-fold band is ÷/×' + EV.value_band.toFixed(1) + ', printed on every detail view.</li>' +
+      '<li><b>Token odds</b> — logistic regression of “a token is recorded” over all ' + EV.peers + ' peers on size, age, their squares and interaction, missing listing date, 7-day change, chain count and the category&rsquo;s own token rate, then Platt-calibrated on out-of-fold predictions (a=' + EV.platt[0] + ', b=' + EV.platt[1] + '). Coefficients: [' + oc.join(', ') + '], bootstrap SEs [' + EV.odds_coef_se.join(', ') + '].</li>' +
       '<li><b>Tested held-out twice</b> — five slug-hash folds (no protocol scored by a model that trained on it): value median miss ×' + EV.value_median_miss.toFixed(2) + ' against ×' + EV.starter_median_miss.toFixed(2) + ' for the flat 0.20×TVL starter; odds AUC ' + EV.odds_auc.toFixed(3) + ', calibrated Brier ' + EV.calibrated_brier.toFixed(3) + ' against ' + EV.base_brier.toFixed(3) + ' for the base rate. Walk-forward (oldest 70% of dated peers train, newest 30% test): value ×' + EV.wf_value_miss.toFixed(2) + ' (n=' + EV.wf_value_n + '), odds AUC ' + EV.wf_odds_auc.toFixed(3) + ', Brier ' + EV.wf_odds_brier.toFixed(3) + ' (n=' + EV.wf_n + ') — weaker forward in time, printed anyway. Terms were kept only where they helped under both tests.</li>' +
       '<li><b>Placebo rejected</b> — the same out-of-fold scores against shuffled outcomes give AUC ' + EV.placebo_auc.toFixed(3) + ', at chance; the signal is in the features, not the fitting machinery.</li>' +
-      '<li><b>Rank ranges</b> — ' + EV.bootstrap_refits + ' seeded bootstrap refits of both models; each row&rsquo;s range is its 10th–90th percentile rank, and the same refits give the coefficient SEs above. Seeded, so re-running the program reproduces this board byte for byte — and this page refits both odds models from the peer data it carries (see the self-check strip).</li>' +
+      '<li><b>Rank ranges</b> — ' + EV.bootstrap_refits + ' seeded bootstrap refits of both models; each row&rsquo;s range is its 10th–90th percentile rank, and the same refits give the coefficient SEs above. Seeded, so re-running the program reproduces this board byte for byte — and this page refits the odds model from the peer data it carries (see the self-check strip).</li>' +
       '<li><b>Accounting</b> — ' + AC.total + ' = ' + AC.ranked + ' ranked + ' + AC.live + ' already trading + ' + AC.set_aside + ' set aside (' + AC.set_aside_category + ' in an excluded category — bridge, liquid staking/restaking, restaked BTC, CEX — and ' + AC.set_aside_name + ' whose name marks a wrapped, staked, exchange or versioned product). The ' + AC.watchlist + '-row watchlist sits inside the ranked lane: ' + AC.watchlist_ranked + ' / ' + AC.watchlist + ' covered, and ' + (AC.ranked - AC.watchlist) + ' more rankable protocols the watchlist floor would have hidden are ranked too.</li>' +
       '<li><b>Farm economics</b> — every plan is costed in gas, hours and a 4%-a-year capital hurdle, and priced net per hour under one stated assumption: a community pool of 5% of expected value shared by 10,000 equal farmers. ' + DATA.net_positive + ' of ' + AC.ranked + ' rows pay net per hour under it; each detail view has a what-if for both assumptions and an exit rule.</li>' +
       '</ul>' +

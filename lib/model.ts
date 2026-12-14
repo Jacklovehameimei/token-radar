@@ -1,4 +1,4 @@
-// Token Launch Radar — model "radar-5": launch value x token odds.
+// Token Launch Radar — model "radar-4": launch value x token odds.
 //
 // One sealed snapshot in, every protocol accounted for out. The 758
 // protocols fall into three named lanes that add up exactly: ranked
@@ -13,20 +13,13 @@
 // Two models are fitted from the snapshot alone, at run time, on the peer
 // set (every protocol outside the excluded categories):
 //   launch value — Huber regression of log10(market cap) on log10(TVL), its
-//     square, log10(age + 30) and chain count over peers whose token trades
-//     with a recorded cap. A size curve, not a flat multiple: big TVL is
-//     priced at a smaller share of itself than small TVL, as the peers'
-//     record shows.
-//   token odds — an equal-weight ensemble of two ridge-penalised logistic
-//     regressions of "a token is recorded" over all peers, fitted by
-//     Newton iterations: a core model on size and its square, age and its
-//     square, their interaction, missing listing date, 7-day change, chain
-//     count and the category's own token rate; and an extended model that
-//     adds flags for the twelve largest chains and context terms (size
-//     against the category median, category size, rate interactions, age
-//     bands, cubic size and age). The ensemble beat either member alone
-//     under both held-out tests, and is Platt-calibrated on out-of-fold
-//     predictions.
+//     square and log10(age + 30) over peers whose token trades with a
+//     recorded cap. A size curve, not a flat multiple: big TVL is priced
+//     at a smaller share of itself than small TVL, as the peers' record shows.
+//   token odds — logistic regression of "a token is recorded" on size and
+//     its square, age and its square, their interaction, missing listing
+//     date, 7-day change, chain count and the category's own token rate,
+//     over all peers, Platt-calibrated on out-of-fold predictions.
 // Expected value = launch value x odds. Every term was kept only because it
 // helped under two held-out tests — five slug-hash folds and a walk-forward
 // split (older listings train, newer listings test) — and the dashboard
@@ -69,7 +62,7 @@ export interface Snapshot {
 }
 
 /** The model's version label: the dashboard names it and the rules quote it. */
-export const MODEL_VERSION = 'radar-5';
+export const MODEL_VERSION = 'radar-4';
 
 /** How many live-token protocols the Live token view carries, by market cap. */
 export const LIVE_ROWS = 24;
@@ -112,7 +105,6 @@ export interface BoardRow {
   model: {
     value_coefficients: number[];
     odds_coefficients: number[];
-    odds_ext_coefficients: number[];
     category_token_rate: number;
     age_days: number | null;
   };
@@ -182,15 +174,13 @@ export interface Evidence {
   ablation: { group: string; auc: number }[];
   value_coefficients: number[];
   odds_coefficients: number[];
-  odds_ext_coefficients: number[];
   value_coef_se: number[];
   odds_coef_se: number[];
-  odds_ext_coef_se: number[];
   bootstrap_refits: number;
 }
 
 /** One peer, compact, so the dashboard can refit both models in the browser. */
-export type PeerTuple = [number, number | null, number | null, number, string, number, number | null, string[]];
+export type PeerTuple = [number, number | null, number | null, number, string, number, number | null];
 
 /** A large protocol the board never ranks, named with its reason. */
 export interface Giant {
@@ -360,10 +350,10 @@ function modelAge(p: SnapshotProtocol, asOf: string): number {
   return ageDays(asOf, p.listed_at) ?? 365;
 }
 
-/** Launch-value features: intercept, log10 TVL, its square (centred), log10(age + 30), chain count. */
+/** Launch-value features: intercept, log10 TVL, its square (centred), log10(age + 30). */
 function valueFeatures(p: SnapshotProtocol, asOf: string): number[] {
   const lt = Math.log10(Math.max(p.tvl_usd, 1)) - 7;
-  return [1, lt + 7, lt * lt, Math.log10(modelAge(p, asOf) + 30), p.chains.length - 1];
+  return [1, lt + 7, lt * lt, Math.log10(modelAge(p, asOf) + 30)];
 }
 
 /** Peers whose token trades with a recorded cap: the value model's training set. */
@@ -409,48 +399,12 @@ function categoryRates(peers: SnapshotProtocol[]): Map<string, number> {
   return rates;
 }
 
-/** The twelve chains with the most protocols in the snapshot: the extended model's flags. */
-const TOP_CHAINS = ['Ethereum', 'Arbitrum', 'Binance', 'Base', 'Solana', 'Avalanche', 'Polygon', 'Optimism', 'Bitcoin', 'Hyperliquid L1', 'Monad', 'Tron'];
-
-/** Category context the odds features read: token rate, median log TVL and peer count per category. */
-interface OddsContext {
-  rates: Map<string, number>;
-  catMedianLogTvl: Map<string, number>;
-  catCount: Map<string, number>;
-}
-
-function oddsContext(peers: SnapshotProtocol[]): OddsContext {
-  const rates = categoryRates(peers);
-  const byCat = new Map<string, number[]>();
-  for (const p of peers) {
-    const key = p.category ?? 'Other';
-    const xs = byCat.get(key) ?? [];
-    xs.push(Math.log10(Math.max(p.tvl_usd, 1)));
-    byCat.set(key, xs);
-  }
-  const catMedianLogTvl = new Map<string, number>();
-  const catCount = new Map<string, number>();
-  for (const [key, xs] of byCat) {
-    catMedianLogTvl.set(key, median(xs));
-    catCount.set(key, xs.length);
-  }
-  return { rates, catMedianLogTvl, catCount };
-}
-
-/**
- * Token-odds features. Core (10): intercept, size, age, their squares and
- * interaction, missing date, growth, chains, category rate. Extended (35)
- * appends the twelve chain flags and context terms: log chain count,
- * single-chain, missing growth, capped |growth| and its signed log, size
- * against the category median, log category size, size/age x rate, young
- * and old age bands, cubic size and age.
- */
-function oddsFeatures(p: SnapshotProtocol, asOf: string, ctx: OddsContext, extended: boolean): number[] {
+/** Token-odds features: intercept, size, age, their squares and interaction, missing date, growth, chains, category rate. */
+function oddsFeatures(p: SnapshotProtocol, asOf: string, rates: Map<string, number>): number[] {
   const age = ageDays(asOf, p.listed_at);
   const lt = Math.log10(Math.max(p.tvl_usd, 1)) - 7;
   const la = Math.log10((age ?? 365) + 30) - 2.5;
-  const rate = ctx.rates.get(p.category ?? 'Other') ?? ctx.rates.get('__base__')!;
-  const core = [
+  return [
     1,
     lt,
     la,
@@ -460,80 +414,30 @@ function oddsFeatures(p: SnapshotProtocol, asOf: string, ctx: OddsContext, exten
     age === null ? 1 : 0,
     clamp(finite(p.change_7d, 0), -80, 200) / 100,
     p.chains.length - 1,
-    rate,
-  ];
-  if (!extended) return core;
-  const change = finite(p.change_7d, 0);
-  return [
-    ...core,
-    ...TOP_CHAINS.map((c) => (p.chains.includes(c) ? 1 : 0)),
-    Math.log1p(p.chains.length),
-    p.chains.length === 1 ? 1 : 0,
-    p.change_7d === null ? 1 : 0,
-    Math.min(2, Math.abs(change)),
-    (change > 0 ? 1 : change < 0 ? -1 : 0) * Math.log1p(Math.abs(change) * 10),
-    lt + 7 - (ctx.catMedianLogTvl.get(p.category ?? 'Other') ?? 7),
-    Math.log1p(ctx.catCount.get(p.category ?? 'Other') ?? 0),
-    lt * rate,
-    la * rate,
-    age !== null && age < 180 ? 1 : 0,
-    age !== null && age > 730 ? 1 : 0,
-    lt * lt * lt,
-    la * la * la,
+    rates.get(p.category ?? 'Other') ?? rates.get('__base__')!,
   ];
 }
 
-/** Ridge-penalised logistic regression by Newton iterations; the intercept is unpenalised. */
-function fitLogistic(X: number[][], y: number[], lambda: number): number[] {
+/** Logistic regression of "a token is recorded" over peers, L2-penalised, gradient descent. */
+function fitOdds(peers: SnapshotProtocol[], asOf: string, rates: Map<string, number>, start?: number[], iters = 1600): number[] {
+  const X = peers.map((p) => oddsFeatures(p, asOf, rates));
+  const y = peers.map((p) => (isPreToken(p) ? 0 : 1));
   const k = X[0]!.length;
-  const beta = new Array(k).fill(0);
-  for (let it = 0; it < 60; it++) {
+  const beta = start ? [...start] : new Array(k).fill(0);
+  for (let it = 0; it < iters; it++) {
     const grad = new Array(k).fill(0);
-    const H = Array.from({ length: k }, () => new Array(k).fill(0));
     for (let t = 0; t < X.length; t++) {
-      const pr = sigmoid(dot(beta, X[t]!));
-      const err = pr - y[t]!;
-      const w = pr * (1 - pr) + 1e-9;
-      for (let j = 0; j < k; j++) {
-        grad[j] += err * X[t]![j]!;
-        for (let m = 0; m < k; m++) H[j]![m] += w * X[t]![j]! * X[t]![m]!;
-      }
+      const err = sigmoid(dot(beta, X[t]!)) - y[t]!;
+      for (let j = 0; j < k; j++) grad[j] += err * X[t]![j]!;
     }
-    for (let j = 0; j < k; j++) {
-      if (j > 0) grad[j] += lambda * beta[j]!;
-      H[j]![j] += (j > 0 ? lambda : 0) + 1e-8;
-    }
-    const step = solve(H, grad);
-    let maxStep = 0;
-    for (let j = 0; j < k; j++) {
-      beta[j] -= step[j]!;
-      maxStep = Math.max(maxStep, Math.abs(step[j]!));
-    }
-    if (maxStep < 1e-10) break;
+    for (let j = 0; j < k; j++) beta[j]! -= 0.1 * ((grad[j]! + (j ? beta[j]! : 0)) / X.length);
   }
   return beta;
 }
 
-/** The odds ensemble: core and extended logistic models, averaged. */
-interface OddsModel {
-  core: number[];
-  ext: number[];
-}
-
-/** Fit both ensemble members over peers (core ridge 0.5, extended ridge 4). */
-function fitOdds(peers: SnapshotProtocol[], asOf: string, ctx: OddsContext): OddsModel {
-  const y = peers.map((p) => (isPreToken(p) ? 0 : 1));
-  return {
-    core: fitLogistic(peers.map((p) => oddsFeatures(p, asOf, ctx, false)), y, 0.5),
-    ext: fitLogistic(peers.map((p) => oddsFeatures(p, asOf, ctx, true)), y, 4),
-  };
-}
-
-/** Predicted probability that a token is recorded: the two members' mean. */
-function tokenOdds(model: OddsModel, p: SnapshotProtocol, asOf: string, ctx: OddsContext): number {
-  const core = sigmoid(dot(model.core, oddsFeatures(p, asOf, ctx, false)));
-  const ext = sigmoid(dot(model.ext, oddsFeatures(p, asOf, ctx, true)));
-  return clamp((core + ext) / 2, 0.01, 0.99);
+/** Predicted probability that a token is recorded for a protocol like this one. */
+function tokenOdds(beta: number[], p: SnapshotProtocol, asOf: string, rates: Map<string, number>): number {
+  return clamp(sigmoid(dot(beta, oddsFeatures(p, asOf, rates))), 0.01, 0.99);
 }
 
 /** AUC of scores against 0/1 outcomes. */
@@ -583,18 +487,17 @@ function calibrated(platt: [number, number], p: number): number {
  * calibration with reliability bins from the out-of-fold odds, and the
  * value model's 80% out-of-fold band factor.
  */
-function heldOut(peers: SnapshotProtocol[], asOf: string): Omit<Evidence, 'peers' | 'value_fit_n' | 'value_coefficients' | 'odds_coefficients' | 'odds_ext_coefficients' | 'value_coef_se' | 'odds_coef_se' | 'odds_ext_coef_se' | 'bootstrap_refits'> {
+function heldOut(peers: SnapshotProtocol[], asOf: string): Omit<Evidence, 'peers' | 'value_fit_n' | 'value_coefficients' | 'odds_coefficients' | 'value_coef_se' | 'odds_coef_se' | 'bootstrap_refits'> {
   const train = valueTraining(peers);
   const misses: number[] = [];
   const starterMisses: number[] = [];
   const logResid: number[] = [];
   const scored: [number, number][] = [];
-  const dropGroups: { group: string; dropCore: number[]; dropExt: number[]; coreOnly?: boolean }[] = [
-    { group: 'size terms', dropCore: [1, 3, 5], dropExt: [1, 3, 5, 27, 29, 33] },
-    { group: 'age terms', dropCore: [2, 4, 5, 6], dropExt: [2, 4, 5, 6, 30, 31, 32, 34] },
-    { group: 'category rate', dropCore: [9], dropExt: [9, 28, 29, 30] },
-    { group: 'growth + chains', dropCore: [7, 8], dropExt: [7, 8, ...Array.from({ length: 17 }, (_, i) => 10 + i)] },
-    { group: 'extended model', dropCore: [], dropExt: [], coreOnly: true },
+  const dropGroups: { group: string; drop: number[] }[] = [
+    { group: 'size terms', drop: [1, 3, 5] },
+    { group: 'age terms', drop: [2, 4, 5, 6] },
+    { group: 'category rate', drop: [9] },
+    { group: 'growth + chains', drop: [7, 8] },
   ];
   const ablated: [number, number][][] = dropGroups.map(() => []);
   for (let f = 0; f < 5; f++) {
@@ -607,23 +510,25 @@ function heldOut(peers: SnapshotProtocol[], asOf: string): Omit<Evidence, 'peers
       starterMisses.push(Math.max(starter / p.mcap_usd!, p.mcap_usd! / starter));
     }
     const foldPeers = peers.filter((p) => foldOf(p.slug) !== f);
-    const ctx = oddsContext(foldPeers);
-    const oModel = fitOdds(foldPeers, asOf, ctx);
+    const rates = categoryRates(foldPeers);
+    const oBeta = fitOdds(foldPeers, asOf, rates);
     const testPeers = peers.filter((p) => foldOf(p.slug) === f);
-    for (const p of testPeers) scored.push([tokenOdds(oModel, p, asOf, ctx), isPreToken(p) ? 0 : 1]);
+    for (const p of testPeers) scored.push([tokenOdds(oBeta, p, asOf, rates), isPreToken(p) ? 0 : 1]);
     dropGroups.forEach((g, gi) => {
+      const X = foldPeers.map((p) => oddsFeatures(p, asOf, rates).map((v, j) => (g.drop.includes(j) ? 0 : v)));
       const y = foldPeers.map((p) => (isPreToken(p) ? 0 : 1));
-      const zero = (xs: number[], drop: number[]): number[] => xs.map((v, j) => (drop.includes(j) ? 0 : v));
-      const coreBeta = fitLogistic(foldPeers.map((p) => zero(oddsFeatures(p, asOf, ctx, false), g.dropCore)), y, 0.5);
-      const extBeta = g.coreOnly
-        ? null
-        : fitLogistic(foldPeers.map((p) => zero(oddsFeatures(p, asOf, ctx, true), g.dropExt)), y, 4);
+      const beta = new Array(X[0]!.length).fill(0);
+      for (let it = 0; it < 1600; it++) {
+        const grad = new Array(beta.length).fill(0);
+        for (let t = 0; t < X.length; t++) {
+          const err = sigmoid(dot(beta, X[t]!)) - y[t]!;
+          for (let j = 0; j < beta.length; j++) grad[j] += err * X[t]![j]!;
+        }
+        for (let j = 0; j < beta.length; j++) beta[j]! -= 0.1 * ((grad[j]! + (j ? beta[j]! : 0)) / X.length);
+      }
       for (const p of testPeers) {
-        const core = sigmoid(dot(coreBeta, zero(oddsFeatures(p, asOf, ctx, false), g.dropCore)));
-        const prob = extBeta === null
-          ? core
-          : (core + sigmoid(dot(extBeta, zero(oddsFeatures(p, asOf, ctx, true), g.dropExt)))) / 2;
-        ablated[gi]!.push([clamp(prob, 0.01, 0.99), isPreToken(p) ? 0 : 1]);
+        const x = oddsFeatures(p, asOf, rates).map((v, j) => (g.drop.includes(j) ? 0 : v));
+        ablated[gi]!.push([clamp(sigmoid(dot(beta, x)), 0.01, 0.99), isPreToken(p) ? 0 : 1]);
       }
     });
   }
@@ -632,9 +537,9 @@ function heldOut(peers: SnapshotProtocol[], asOf: string): Omit<Evidence, 'peers
   const cut = Math.floor(dated.length * 0.7);
   const wfTrain = dated.slice(0, cut);
   const wfTest = dated.slice(cut);
-  const wfCtx = oddsContext(wfTrain);
-  const wfOModel = fitOdds(wfTrain, asOf, wfCtx);
-  const wfScored: [number, number][] = wfTest.map((p) => [tokenOdds(wfOModel, p, asOf, wfCtx), isPreToken(p) ? 0 : 1]);
+  const wfRates = categoryRates(wfTrain);
+  const wfOBeta = fitOdds(wfTrain, asOf, wfRates);
+  const wfScored: [number, number][] = wfTest.map((p) => [tokenOdds(wfOBeta, p, asOf, wfRates), isPreToken(p) ? 0 : 1]);
   const datedValue = train.filter((p) => p.listed_at !== null).sort((a, b) => (a.listed_at! < b.listed_at! ? -1 : 1));
   const vCut = Math.floor(datedValue.length * 0.7);
   const wfVBeta = fitValue(datedValue.slice(0, vCut), asOf);
@@ -839,9 +744,9 @@ export function farmSteps(p: SnapshotProtocol, age: number | null, expectedUsd =
 // ---- the board ----
 
 /** Expected value of one protocol under a pair of fitted models, odds Platt-calibrated. */
-function expected(betaV: number[], betaO: OddsModel, ctx: OddsContext, p: SnapshotProtocol, asOf: string, platt: [number, number] = [0, 1]): { launch: number; odds: number; value: number } {
+function expected(betaV: number[], betaO: number[], rates: Map<string, number>, p: SnapshotProtocol, asOf: string, platt: [number, number] = [0, 1]): { launch: number; odds: number; value: number } {
   const launch = launchValue(betaV, p, asOf);
-  const odds = calibrated(platt, tokenOdds(betaO, p, asOf, ctx));
+  const odds = calibrated(platt, tokenOdds(betaO, p, asOf, rates));
   return { launch, odds, value: Math.max(1, Math.round(launch * odds)) };
 }
 
@@ -851,22 +756,20 @@ function expected(betaV: number[], betaO: OddsModel, ctx: OddsContext, p: Snapsh
  * 10th–90th percentile rank. A narrow range is a rank the data insists on;
  * a wide one is a coin the model is honest about.
  */
-function rankRanges(ranked: SnapshotProtocol[], peers: SnapshotProtocol[], asOf: string, platt: [number, number]): { ranges: Map<string, [number, number]>; valueSe: number[]; oddsSe: number[]; oddsExtSe: number[] } {
+function rankRanges(ranked: SnapshotProtocol[], peers: SnapshotProtocol[], asOf: string, betaO: number[], platt: [number, number]): { ranges: Map<string, [number, number]>; valueSe: number[]; oddsSe: number[] } {
   const rand = rng(0x5eed);
   const seen = new Map<string, number[]>(ranked.map((p) => [p.slug, []]));
   const vBetas: number[][] = [];
   const oBetas: number[][] = [];
-  const oExtBetas: number[][] = [];
   for (let b = 0; b < BOOTSTRAP_REFITS; b++) {
     const sample = peers.map(() => peers[Math.floor(rand() * peers.length)]!);
-    const ctx = oddsContext(sample);
+    const rates = categoryRates(sample);
     const betaV = fitValue(valueTraining(sample), asOf);
-    const betaOb = fitOdds(sample, asOf, ctx);
+    const betaOb = fitOdds(sample, asOf, rates, betaO, 400);
     vBetas.push(betaV);
-    oBetas.push(betaOb.core);
-    oExtBetas.push(betaOb.ext);
+    oBetas.push(betaOb);
     const order = ranked
-      .map((p) => ({ slug: p.slug, value: expected(betaV, betaOb, ctx, p, asOf, platt).value }))
+      .map((p) => ({ slug: p.slug, value: expected(betaV, betaOb, rates, p, asOf, platt).value }))
       .sort((a, c) => c.value - a.value || (a.slug < c.slug ? -1 : 1));
     order.forEach((row, i) => seen.get(row.slug)!.push(i + 1));
   }
@@ -881,7 +784,7 @@ function rankRanges(ranked: SnapshotProtocol[], peers: SnapshotProtocol[], asOf:
       const mean = xs.reduce((a, b) => a + b, 0) / xs.length;
       return round4(Math.sqrt(xs.reduce((a, b) => a + (b - mean) ** 2, 0) / xs.length));
     });
-  return { ranges, valueSe: seOf(vBetas), oddsSe: seOf(oBetas), oddsExtSe: seOf(oExtBetas) };
+  return { ranges, valueSe: seOf(vBetas), oddsSe: seOf(oBetas) };
 }
 
 /** The three-lane accounting of the whole snapshot; the lanes sum to its size. */
@@ -914,10 +817,9 @@ export function accountingOf(snapshot: Snapshot, rankedSlugs: Set<string>): Acco
 /** The protocols the board ranks, strongest first, with ranks 1..n. */
 export function buildBoard(snapshot: Snapshot): { board: BoardRow[]; evidence: Evidence; accounting: Accounting } {
   const peers = peersOf(snapshot);
-  const ctx = oddsContext(peers);
-  const rates = ctx.rates;
+  const rates = categoryRates(peers);
   const betaV = fitValue(valueTraining(peers), snapshot.as_of);
-  const betaO = fitOdds(peers, snapshot.as_of, ctx);
+  const betaO = fitOdds(peers, snapshot.as_of, rates);
   // The ranked lane: every rankable protocol in the snapshot, plus any
   // watchlist slug the rule would set aside (the watchlist is the floor).
   const index = new Map(snapshot.protocols.map((p) => [p.slug, p]));
@@ -929,8 +831,8 @@ export function buildBoard(snapshot: Snapshot): { board: BoardRow[]; evidence: E
   }
   const ranked = [...chosen.values()];
   const held = heldOut(peers, snapshot.as_of);
-  const { ranges, valueSe, oddsSe, oddsExtSe } = rankRanges(ranked, peers, snapshot.as_of, held.platt);
-  const scored = ranked.map((p) => ({ p, ...expected(betaV, betaO, ctx, p, snapshot.as_of, held.platt), age: ageDays(snapshot.as_of, p.listed_at) }));
+  const { ranges, valueSe, oddsSe } = rankRanges(ranked, peers, snapshot.as_of, betaO, held.platt);
+  const scored = ranked.map((p) => ({ p, ...expected(betaV, betaO, rates, p, snapshot.as_of, held.platt), age: ageDays(snapshot.as_of, p.listed_at) }));
   scored.sort((a, b) => b.value - a.value || (a.p.slug < b.p.slug ? -1 : a.p.slug > b.p.slug ? 1 : 0));
   const board = scored.map((s, i) => {
     const rank = i + 1;
@@ -960,8 +862,7 @@ export function buildBoard(snapshot: Snapshot): { board: BoardRow[]; evidence: E
       value_high_usd: Math.round(s.launch * held.value_band),
       model: {
         value_coefficients: betaV.map(round4),
-        odds_coefficients: betaO.core.map(round4),
-        odds_ext_coefficients: betaO.ext.map(round4),
+        odds_coefficients: betaO.map(round4),
         category_token_rate: round4(rates.get(s.p.category ?? 'Other') ?? rates.get('__base__')!),
         age_days: s.age,
       },
@@ -973,11 +874,9 @@ export function buildBoard(snapshot: Snapshot): { board: BoardRow[]; evidence: E
     value_fit_n: valueTraining(peers).length,
     ...held,
     value_coefficients: betaV.map(round4),
-    odds_coefficients: betaO.core.map(round4),
-    odds_ext_coefficients: betaO.ext.map(round4),
+    odds_coefficients: betaO.map(round4),
     value_coef_se: valueSe,
     odds_coef_se: oddsSe,
-    odds_ext_coef_se: oddsExtSe,
     bootstrap_refits: BOOTSTRAP_REFITS,
   };
   return { board, evidence, accounting: accountingOf(snapshot, new Set(board.map((r) => r.slug))) };
@@ -1054,7 +953,6 @@ export function buildRadar(snapshot: Snapshot): { board: BoardRow[]; radar: Rada
     p.category ?? 'Other',
     isPreToken(p) ? 0 : 1,
     p.mcap_usd,
-    p.chains,
   ]);
   const radar: RadarData = {
     as_of: snapshot.as_of,
