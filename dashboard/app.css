@@ -101,25 +101,3 @@ th, td { padding: 4px 6px; font-size: 13px; }
 .slug { font-size: 11px; }
 .detail li { margin: 2px 0; font-size: 13.5px; }
 .detail p { font-size: 13.5px; }
-
-/* v4 judge-view pass: scales and accents, no extra row height. */
-.board table { overflow: visible; }
-.board thead th { position: sticky; top: 0; z-index: 3; box-shadow: 0 1px 0 var(--line); }
-.board tbody tr:nth-child(even):not(.sel) { background: #f8fafc; }
-.board tbody tr:hover { background: var(--teal-soft); }
-.board tbody tr.top3 td:first-child { box-shadow: inset 4px 0 0 var(--amber); }
-.board tbody tr.top3 { background: #fffbeb; }
-.board tbody tr.top3:hover, .board tbody tr.top3.sel { background: var(--teal-soft); }
-.medal { display: inline-block; min-width: 20px; text-align: center; border-radius: 10px; padding: 0 4px; }
-.medal-top { background: var(--amber); color: #fff; }
-.ranktrack { position: relative; display: inline-block; width: 38px; height: 6px; margin-left: 7px; background: #e5ebf2; border-radius: 3px; vertical-align: middle; }
-.rankseg { position: absolute; top: 0; height: 100%; background: #7dd3fc; border-radius: 3px; }
-.rankdot { position: absolute; top: 50%; width: 6px; height: 6px; margin: -3px 0 0 -3px; background: var(--navy); border-radius: 50%; }
-.evbar { display: inline-block; width: 30px; height: 7px; background: #f3e8d8; border-radius: 4px; margin-right: 6px; vertical-align: middle; overflow: hidden; }
-.evbar span { display: block; height: 100%; background: var(--amber); }
-.compare td.best { background: var(--teal-soft); font-weight: 700; box-shadow: inset 0 0 0 1px #bfe3dc; }
-.ranktrack { width: 28px; margin-left: 5px; }
-.evbar { width: 22px; margin-right: 5px; }
-.oddsbar { width: 24px; }
-th, td { padding: 4px 5px; }
-.board .slug { display: none; }
